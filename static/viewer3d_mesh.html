@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>肺部3D重建 - 结节定位</title>
+  <style>
+    :root {
+      --bg: #1a1d23;
+      --panel-bg: rgba(30, 33, 40, 0.92);
+      --text: #e1e3e6;
+      --muted: #8b8f97;
+      --accent: #5b9bd5;
+      --danger: #ff5252;
+      --danger-glow: rgba(255, 82, 82, 0.45);
+      --border: rgba(255, 255, 255, 0.08);
+      --shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "PingFang SC", "Microsoft YaHei", "Inter", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #canvas3d {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    #canvas3d:active { cursor: grabbing; }
+    #canvas3d.pointer-cursor { cursor: pointer; }
+    #canvas3d.pointer-cursor:active { cursor: pointer; }
+
+    .overlay {
+      position: fixed;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .toolbar {
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      pointer-events: all;
+    }
+    .toolbar button {
+      background: var(--panel-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 18px;
+      border-radius: 24px;
+      font-size: 13px;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      transition: all 0.2s;
+      font-family: inherit;
+    }
+    .toolbar button:hover { background: rgba(60, 65, 75, 0.9); }
+    .toolbar button.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .info-panel {
+      top: 80px;
+      right: 16px;
+      width: 280px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      backdrop-filter: blur(12px);
+      box-shadow: var(--shadow);
+      pointer-events: all;
+    }
+    .info-panel h3 {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--accent);
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      padding: 4px 0;
+      color: var(--muted);
+    }
+    .info-row span:last-child { color: var(--text); font-weight: 600; }
+    .nodule-list {
+      margin-top: 10px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .nodule-list::-webkit-scrollbar { width: 4px; }
+    .nodule-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
+    .nodule-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .nodule-item:hover { background: rgba(255, 255, 255, 0.05); }
+    .nodule-item.highlight { background: var(--danger-glow); }
+    .nodule-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--danger);
+      flex-shrink: 0;
+      box-shadow: 0 0 8px var(--danger-glow);
+    }
+    .nodule-info { font-size: 11px; }
+    .nodule-info .diam { color: var(--danger); font-weight: 700; }
+    .nodule-info .pos { color: var(--muted); }
+
+    .bottom-hint {
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: var(--muted);
+      font-size: 12px;
+      pointer-events: all;
+      background: var(--panel-bg);
+      padding: 6px 16px;
+      border-radius: 20px;
+      backdrop-filter: blur(12px);
+    }
+
+    .loading-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      transition: opacity 0.4s;
+    }
+    .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 48px;
+      height: 48px;
+      border: 3px solid rgba(255, 255, 255, 0.1);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-text {
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .error-toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 200;
+      background: rgba(255, 82, 82, 0.9);
+      color: #fff;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 14px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="loadingOverlay" class="loading-overlay">
+    <div class="spinner"></div>
+    <div class="loading-text" id="loadingText">正在重建3D肺部模型...</div>
+  </div>
+
+  <div id="errorToast" class="error-toast"></div>
+
+  <div id="toolbar" class="overlay toolbar" style="display:none;">
+    <button id="btnReset" title="重置视角">🔄 重置视角</button>
+    <button id="btnFront" title="正面">正面</button>
+    <button id="btnBack" title="背面">背面</button>
+    <button id="btnLeft" title="左侧">左侧</button>
+    <button id="btnRight" title="右侧">右侧</button>
+    <button id="btnTop" title="顶部">顶部</button>
+    <button id="btnBottom" title="底部">底部</button>
+    <button id="btnWireframe" title="切换线框">🔍 线框模式</button>
+  </div>
+
+  <div class="overlay info-panel" id="infoPanel" style="display:none;">
+    <h3>📊 模型信息</h3>
+    <div class="info-row"><span>顶点数</span><span id="statVerts">-</span></div>
+    <div class="info-row"><span>面数</span><span id="statFaces">-</span></div>
+    <div class="info-row"><span>结节数量</span><span id="statNodules">-</span></div>
+    <div class="info-row"><span>降采样系数</span><span id="statFactor">-</span></div>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:var(--muted);">
+      <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff2020;box-shadow:0 0 6px #ff0000;"></span>
+      🔴 红色区域 = 结节
+    </div>
+    <div id="noduleList" class="nodule-list"></div>
+  </div>
+
+  <div class="overlay bottom-hint" id="bottomHint">
+    🖱 左键拖动旋转 | 滚轮缩放 | 右键平移 | 点击结节标记查看详情
+  </div>
+
+  <canvas id="canvas3d"></canvas>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('canvas3d');
+    const loadingOverlay = document.getElementById('loadingOverlay');
+    const loadingText = document.getElementById('loadingText');
+    const errorToast = document.getElementById('errorToast');
+    const toolbar = document.getElementById('toolbar');
+    const infoPanel = document.getElementById('infoPanel');
+    const bottomHint = document.getElementById('bottomHint');
+    const noduleList = document.getElementById('noduleList');
+
+    const statVerts = document.getElementById('statVerts');
+    const statFaces = document.getElementById('statFaces');
+    const statNodules = document.getElementById('statNodules');
+    const statFactor = document.getElementById('statFactor');
+
+    const qs = new URLSearchParams(location.search);
+    const seriesId = qs.get('series_id');
+    const historyId = qs.get('history_id');
+
+    if (!seriesId) {
+      showError('缺少 series_id 参数，请从患者页面进入');
+      loadingOverlay.classList.add('hidden');
+    }
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1a1d23');
+    scene.fog = new THREE.Fog('#1a1d23', 200, 800);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 2000);
+    camera.position.set(0, 0, 350);
+    camera.lookAt(0, 0, 0);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.12;
+    controls.minDistance = 40;
+    controls.maxDistance = 800;
+    controls.target.set(0, 0, 0);
+    controls.update();
+
+    const hemiLight = new THREE.HemisphereLight('#c8d8f0', '#3a3a4a', 2.5);
+    scene.add(hemiLight);
+    const ambientLight = new THREE.AmbientLight('#b0c8e0', 1.8);
+    scene.add(ambientLight);
+    const keyLight = new THREE.DirectionalLight('#ffffff', 4.5);
+    keyLight.position.set(300, 350, 500);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight('#8098c0', 2.2);
+    fillLight.position.set(-250, -80, -200);
+    scene.add(fillLight);
+    const rimLight = new THREE.DirectionalLight('#d0e0f8', 2.5);
+    rimLight.position.set(0, -100, -400);
+    scene.add(rimLight);
+    const topLight = new THREE.DirectionalLight('#ffffff', 1.5);
+    topLight.position.set(0, 400, 0);
+    scene.add(topLight);
+
+    const lungGroup = new THREE.Group();
+    scene.add(lungGroup);
+    let lungMesh = null;
+    let noduleMeshes = [];
+    let noduleMarkers = [];
+    let highlightedNoduleIdx = -1;
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.params.Points.threshold = 4;
+    const mouse = new THREE.Vector2();
+
+    function showError(msg) {
+      errorToast.textContent = msg;
+      errorToast.style.display = 'block';
+      setTimeout(() => { errorToast.style.display = 'none'; }, 4000);
+    }
+
+    function formatNum(n) {
+      return n != null ? n.toLocaleString() : '-';
+    }
+
+    function buildLungMesh(verticesFlat, facesFlat, vertexColorsFlat) {
+      const geom = new THREE.BufferGeometry();
+      const posArray = new Float32Array(verticesFlat);
+      geom.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+      geom.setIndex(facesFlat);
+      geom.computeVertexNormals();
+
+      if (vertexColorsFlat && vertexColorsFlat.length === posArray.length) {
+        geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertexColorsFlat), 3));
+      } else {
+        const colors = new Float32Array(posArray.length);
+        const n = posArray.length / 3;
+        let yMin = Infinity, yMax = -Infinity;
+        for (let i = 0; i < n; i++) {
+          const y = posArray[i * 3 + 1];
+          if (y < yMin) yMin = y;
+          if (y > yMax) yMax = y;
+        }
+        for (let i = 0; i < n; i++) {
+          const y = posArray[i * 3 + 1];
+          const t = yMax > yMin ? (y - yMin) / (yMax - yMin) : 0.5;
+          const r = THREE.MathUtils.lerp(0.22, 0.85, t);
+          const g = THREE.MathUtils.lerp(0.20, 0.75, t);
+          const b = THREE.MathUtils.lerp(0.55, 0.75, t);
+          colors[i * 3] = r;
+          colors[i * 3 + 1] = g;
+          colors[i * 3 + 2] = b;
+        }
+        geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      }
+
+      const mat = new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        metalness: 0.02,
+        roughness: 0.48,
+        opacity: 0.78,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: true,
+        clearcoat: 0.05,
+        clearcoatRoughness: 0.4,
+      });
+
+      lungMesh = new THREE.Mesh(geom, mat);
+      lungMesh.name = 'lung';
+      lungGroup.add(lungMesh);
+
+      const wireGeom = new THREE.BufferGeometry();
+      wireGeom.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+      wireGeom.setIndex(facesFlat);
+      const wireMat = new THREE.MeshBasicMaterial({
+        color: '#5a7a9a',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.07,
+        depthTest: true,
+        depthWrite: false,
+      });
+      const wireOverlay = new THREE.Mesh(wireGeom, wireMat);
+      wireOverlay.name = 'lung-wire';
+      wireOverlay.visible = !isWireframe;
+      wireOverlay.renderOrder = 1;
+      lungGroup.add(wireOverlay);
+    }
+
+    function buildNoduleSurfaces(surfaces) {
+      surfaces.forEach((surf) => {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(surf.vertices_flat), 3));
+        geom.setIndex(surf.faces_flat);
+        geom.computeVertexNormals();
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: '#ff1010',
+          roughness: 0.15,
+          metalness: 0.02,
+          emissive: '#cc0000',
+          emissiveIntensity: 1.4,
+          side: THREE.DoubleSide,
+          depthTest: true,
+          depthWrite: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.name = `nodule-surf-${surf.region_id}`;
+        mesh.userData = { regionId: surf.region_id, diameterMm: surf.diameter_mm, type: 'surface', idx: surf.nodule_num - 1 };
+        mesh.renderOrder = 1;
+        lungGroup.add(mesh);
+        noduleMeshes.push(mesh);
+      });
+    }
+
+    function buildNoduleMarkers(markers) {
+      markers.forEach((m, idx) => {
+        const radius = Math.max(2.5, Math.min(m.diameter_mm / 1.6, 14));
+        const sphereGeom = new THREE.SphereGeometry(radius, 32, 32);
+        const sphereMat = new THREE.MeshStandardMaterial({
+          color: '#ff0000',
+          roughness: 0.10,
+          metalness: 0.05,
+          emissive: '#880000',
+          emissiveIntensity: 1.2,
+        });
+        const sphere = new THREE.Mesh(sphereGeom, sphereMat);
+        sphere.position.set(m.position[0], m.position[1], m.position[2]);
+        sphere.name = `nodule-${m.region_id}`;
+        sphere.userData = { ...m, idx, type: 'marker', baseRadius: radius };
+        lungGroup.add(sphere);
+        noduleMarkers.push(sphere);
+
+        const glowGeom = new THREE.SphereGeometry(radius * 1.7, 32, 32);
+        const glowMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color('#ff4040') },
+            uBaseRadius: { value: radius },
+          },
+          vertexShader: `
+            varying vec3 vNormal;
+            varying vec3 vPosition;
+            varying vec3 vWorldPos;
+            void main() {
+              vec4 worldPos = modelMatrix * vec4(position, 1.0);
+              vWorldPos = worldPos.xyz;
+              vNormal = normalize(mat3(modelMatrix) * normal);
+              vPosition = position;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            varying vec3 vNormal;
+            varying vec3 vPosition;
+            varying vec3 vWorldPos;
+            uniform float uTime;
+            uniform vec3 uColor;
+            void main() {
+              float fresnel = 1.0 - abs(dot(vNormal, vec3(0.0, 0.0, 1.0)));
+              fresnel = pow(fresnel, 2.5);
+              float pulse = 0.28 + 0.14 * sin(uTime * 3.0 + vWorldPos.x * 2.0);
+              float alpha = fresnel * pulse;
+              gl_FragColor = vec4(uColor, alpha);
+            }
+          `,
+          transparent: true,
+          depthWrite: false,
+        });
+        const glow = new THREE.Mesh(glowGeom, glowMat);
+        glow.position.copy(sphere.position);
+        glow.name = `nodule-glow-${m.region_id}`;
+        glow.userData = { ...m, idx, type: 'glow' };
+        glow.renderOrder = 2;
+        lungGroup.add(glow);
+        noduleMarkers.push(glow);
+
+        const ringGeom = new THREE.TorusGeometry(radius * 1.3, 0.4, 16, 32);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#ff2222',
+          transparent: true,
+          opacity: 0.55,
+          depthTest: true,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(ringGeom, ringMat);
+        ring.position.copy(sphere.position);
+        ring.name = `nodule-ring-${m.region_id}`;
+        ring.userData = { ...m, idx, type: 'ring' };
+        ring.renderOrder = 1;
+        lungGroup.add(ring);
+        noduleMarkers.push(ring);
+      });
+    }
+
+    function buildNoduleList(markers) {
+      noduleList.innerHTML = '';
+      if (markers.length === 0) {
+        noduleList.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px 0;">未检测到结节</div>';
+        return;
+      }
+      markers.forEach((m, idx) => {
+        const div = document.createElement('div');
+        div.className = 'nodule-item';
+        div.dataset.idx = idx;
+        const numLabel = m.nodule_num != null ? `#${m.nodule_num} ` : '';
+        div.innerHTML = `
+          <div class="nodule-dot"></div>
+          <div class="nodule-info">
+            <span class="diam">${numLabel}Ø ${m.diameter_mm} mm</span><br>
+            <span class="pos">(${m.position[0].toFixed(0)}, ${m.position[1].toFixed(0)}, ${m.position[2].toFixed(0)})</span>
+          </div>
+        `;
+        div.addEventListener('click', (e) => {
+          e.stopPropagation();
+          highlightNodule(idx);
+        });
+        noduleList.appendChild(div);
+      });
+    }
+
+    function highlightNodule(idx) {
+      highlightedNoduleIdx = (highlightedNoduleIdx === idx) ? -1 : idx;
+
+      noduleMarkers.forEach((obj, i) => {
+        const dataIdx = obj.userData.idx;
+        if (dataIdx === highlightedNoduleIdx) {
+          if (obj.userData.type === 'marker') {
+            obj.material.color.set('#ffcc00');
+            obj.material.emissive.set('#663300');
+            obj.material.emissiveIntensity = 1.3;
+            obj.scale.setScalar(1.35);
+          }
+          if (obj.userData.type === 'glow') {
+            obj.material.uniforms.uColor.value.set('#ffcc00');
+          }
+          if (obj.userData.type === 'ring') {
+            obj.material.color.set('#ffcc00');
+            obj.material.opacity = 0.75;
+          }
+        } else {
+          if (obj.userData.type === 'marker') {
+            obj.material.color.set('#ff0000');
+            obj.material.emissive.set('#880000');
+            obj.material.emissiveIntensity = 1.2;
+            obj.scale.setScalar(1.0);
+          }
+          if (obj.userData.type === 'glow') {
+            obj.material.uniforms.uColor.value.set('#ff4040');
+          }
+          if (obj.userData.type === 'ring') {
+            obj.material.color.set('#ff2222');
+            obj.material.opacity = 0.55;
+          }
+        }
+      });
+
+      noduleMeshes.forEach((obj) => {
+        const dataIdx = obj.userData.idx;
+        if (dataIdx === highlightedNoduleIdx) {
+          obj.material.emissive.set('#ffcc00');
+          obj.material.emissiveIntensity = 2.0;
+          obj.material.color.set('#ffaa00');
+        } else {
+          obj.material.emissive.set('#cc0000');
+          obj.material.emissiveIntensity = 1.4;
+          obj.material.color.set('#ff1010');
+        }
+      });
+
+      const items = noduleList.querySelectorAll('.nodule-item');
+      items.forEach((el) => {
+        el.classList.toggle('highlight', Number(el.dataset.idx) === highlightedNoduleIdx);
+      });
+    }
+
+    function setupRaycaster() {
+      canvas.addEventListener('click', (event) => {
+        if (event.target !== canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const intersects = raycaster.intersectObjects([...noduleMarkers, ...noduleMeshes], false);
+        if (intersects.length > 0) {
+          const obj = intersects[0].object;
+          const idx = obj.userData.idx;
+          if (idx != null) {
+            highlightNodule(idx);
+          }
+        }
+      });
+
+      canvas.addEventListener('mousemove', (event) => {
+        const rect = canvas.getBoundingClientRect();
+        mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const intersects = raycaster.intersectObjects([...noduleMarkers, ...noduleMeshes], false);
+        canvas.classList.toggle('pointer-cursor', intersects.length > 0);
+      });
+    }
+
+    function getLungBBoxSize() {
+      if (!lungMesh) return { center: new THREE.Vector3(0, 0, 0), maxDim: 350 };
+      const box = new THREE.Box3().setFromObject(lungMesh);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      return { center, maxDim: Math.max(size.x, size.y, size.z) };
+    }
+
+    function resetCamera() {
+      const { center, maxDim } = getLungBBoxSize();
+      const dist = maxDim * 1.8;
+      camera.position.set(center.x + dist * 0.6, center.y + dist * 0.3, center.z + dist * 0.75);
+      controls.target.copy(center);
+      controls.update();
+    }
+
+    function setCameraView(azimuthDeg, elevationDeg) {
+      const { center, maxDim } = getLungBBoxSize();
+      const az = THREE.MathUtils.degToRad(azimuthDeg);
+      const el = THREE.MathUtils.degToRad(elevationDeg);
+      const d = maxDim * 1.8;
+      camera.position.set(
+        center.x + d * Math.cos(el) * Math.sin(az),
+        center.y + d * Math.sin(el),
+        center.z + d * Math.cos(el) * Math.cos(az)
+      );
+      controls.target.copy(center);
+      controls.update();
+    }
+
+    let isWireframe = false;
+    function toggleWireframe() {
+      isWireframe = !isWireframe;
+      document.getElementById('btnWireframe').classList.toggle('active', isWireframe);
+      const wireOverlay = lungGroup.getObjectByName('lung-wire');
+      if (lungMesh) {
+        lungMesh.material.wireframe = isWireframe;
+        lungMesh.material.opacity = isWireframe ? 0.50 : 0.78;
+        lungMesh.material.transparent = true;
+      }
+      if (wireOverlay) {
+        wireOverlay.visible = !isWireframe;
+      }
+    }
+
+    document.getElementById('btnReset').addEventListener('click', resetCamera);
+    document.getElementById('btnFront').addEventListener('click', () => setCameraView(0, 0));
+    document.getElementById('btnBack').addEventListener('click', () => setCameraView(180, 0));
+    document.getElementById('btnLeft').addEventListener('click', () => setCameraView(-90, 0));
+    document.getElementById('btnRight').addEventListener('click', () => setCameraView(90, 0));
+    document.getElementById('btnTop').addEventListener('click', () => setCameraView(0, 90));
+    document.getElementById('btnBottom').addEventListener('click', () => setCameraView(0, -90));
+    document.getElementById('btnWireframe').addEventListener('click', toggleWireframe);
+
+    window.addEventListener('keydown', (e) => {
+      switch (e.key.toLowerCase()) {
+        case 'r': resetCamera(); break;
+        case 'f': setCameraView(0, 0); break;
+        case 'b': setCameraView(180, 0); break;
+        case 'l': setCameraView(-90, 0); break;
+        case 'i': setCameraView(90, 0); break;
+        case 't': setCameraView(0, 90); break;
+        case 'o': setCameraView(0, -90); break;
+        case 'w': toggleWireframe(); break;
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    let dataCache = null;
+
+    async function checkMeshCache() {
+      const apiBase = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+        ? (location.port === '5000' ? '' : 'http://127.0.0.1:5000')
+        : '';
+      try {
+        const resp = await fetch(`${apiBase}/check_mesh_cache/${seriesId}`);
+        if (resp.ok) {
+          const info = await resp.json();
+          return info;
+        }
+      } catch (e) { }
+      return null;
+    }
+
+    async function fetchMeshData() {
+      const apiBase = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+        ? (location.port === '5000' ? '' : 'http://127.0.0.1:5000')
+        : '';
+
+      const cacheInfo = await checkMeshCache();
+      if (cacheInfo && cacheInfo.cached && cacheInfo.fresh) {
+        loadingText.textContent = '缓存命中，正在加载...';
+      } else if (cacheInfo && cacheInfo.cached && !cacheInfo.fresh) {
+        loadingText.textContent = '数据已更新，重新计算网格...';
+      } else {
+        loadingText.textContent = '首次加载，计算网格中（约1-2分钟）...';
+      }
+
+      const urlParts = [`${apiBase}/get_volume_mesh/${seriesId}`];
+      if (historyId) {
+        urlParts.push(`?history_id=${encodeURIComponent(historyId)}`);
+      }
+      const url = urlParts.join('');
+      const resp = await fetch(url);
+      const contentType = resp.headers.get('content-type') || '';
+      if (!resp.ok) {
+        let errMsg = `服务器错误 (${resp.status})`;
+        if (contentType.includes('application/json')) {
+          const err = await resp.json();
+          errMsg = err.error || errMsg;
+        } else if (contentType.includes('text/html')) {
+          errMsg = '后端服务未启动，请先启动 Flask 服务器 (python app.py)';
+        }
+        throw new Error(errMsg);
+      }
+      if (!contentType.includes('application/json')) {
+        throw new Error('后端服务未启动，请先启动 Flask 服务器 (python app.py)');
+      }
+      loadingText.textContent = '正在解析模型数据...';
+      const raw = await resp.json();
+      if (!raw.success) {
+        throw new Error(raw.error || '获取数据失败');
+      }
+      const data = {
+        success: raw.success,
+        series_id: raw.sid,
+        vertices_flat: raw.v,
+        faces_flat: raw.f,
+        vertex_colors_flat: raw.c,
+        nodule_markers: (raw.nm || []).map(m => ({
+          position: m.pos,
+          voxel_count: m.vc,
+          diameter_mm: m.dia,
+          region_id: m.rid,
+          nodule_num: m.num,
+          z_range: m.z_range
+        })),
+        nodule_surfaces: (raw.ns || []).map(s => ({
+          region_id: s.rid,
+          nodule_num: s.num,
+          vertices_flat: s.v,
+          faces_flat: s.f,
+          diameter_mm: s.dia
+        })),
+        spacing: raw.sp,
+        mesh_stats: {
+          vertex_count: raw.stats.vc,
+          face_count: raw.stats.fc,
+          nodule_count: raw.stats.nc,
+          downsample_factor: raw.stats.df
+        }
+      };
+      return data;
+    }
+
+    async function init() {
+      if (!seriesId) return;
+
+      try {
+        dataCache = await fetchMeshData();
+      } catch (e) {
+        showError('加载失败: ' + e.message);
+        loadingOverlay.classList.add('hidden');
+        return;
+      }
+
+      loadingText.textContent = '正在重建3D肺部模型...';
+
+      await new Promise(resolve => {
+        requestAnimationFrame(() => {
+          try {
+            buildLungMesh(dataCache.vertices_flat, dataCache.faces_flat, dataCache.vertex_colors_flat);
+            if (dataCache.nodule_surfaces && dataCache.nodule_surfaces.length > 0) {
+              buildNoduleSurfaces(dataCache.nodule_surfaces);
+            }
+            if (dataCache.nodule_markers && dataCache.nodule_markers.length > 0) {
+              buildNoduleMarkers(dataCache.nodule_markers);
+              buildNoduleList(dataCache.nodule_markers);
+            } else {
+              noduleList.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px 0;">未检测到结节</div>';
+            }
+            setupRaycaster();
+          } catch (e) {
+            showError('构建模型失败: ' + e.message);
+            console.error(e);
+          }
+          resolve();
+        });
+      });
+
+      statVerts.textContent = formatNum(dataCache.mesh_stats?.vertex_count);
+      statFaces.textContent = formatNum(dataCache.mesh_stats?.face_count);
+      statNodules.textContent = formatNum(dataCache.mesh_stats?.nodule_count);
+      statFactor.textContent = dataCache.mesh_stats?.downsample_factor ?? '-';
+
+      autoFitCamera();
+
+      const { center, maxDim } = getLungBBoxSize();
+      const gridSize = Math.max(maxDim * 1.2, 100);
+      const gridHelper = new THREE.PolarGridHelper(gridSize, 32, 24, 64, '#2a3050', '#1a1d28');
+      gridHelper.position.set(center.x, center.y - maxDim * 0.55, center.z);
+      gridHelper.name = 'ref-grid';
+      scene.add(gridHelper);
+
+      toolbar.style.display = 'flex';
+      infoPanel.style.display = 'block';
+      bottomHint.style.display = 'block';
+      loadingOverlay.classList.add('hidden');
+    }
+
+    function autoFitCamera() {
+      if (!lungMesh) return;
+      const { center, maxDim } = getLungBBoxSize();
+      const dist = maxDim * 1.6;
+      camera.position.set(center.x + dist * 0.6, center.y + dist * 0.3, center.z + dist * 0.75);
+      controls.target.copy(center);
+      controls.update();
+    }
+
+    function animate(time) {
+      requestAnimationFrame(animate);
+      controls.update();
+
+      const t = time * 0.001;
+      noduleMarkers.forEach((obj) => {
+        if (obj.userData.type === 'glow' && obj.material.uniforms) {
+          obj.material.uniforms.uTime.value = t;
+        }
+        if (obj.userData.type === 'ring') {
+          const baseX = obj.userData.baseRadius != null ? 1.3 : 1.3;
+          const s = 1.0 + 0.06 * Math.sin(t * 2.5 + obj.userData.idx * 1.7);
+          obj.scale.setScalar(s);
+        }
+      });
+      renderer.render(scene, camera);
+    }
+
+    animate();
+    init();
+  </script>
+</body>
+</html>

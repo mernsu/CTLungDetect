@@ -1,0 +1,15 @@
+pydicom>=3.0
+numpy
+torch>=2.0
+torchvision
+opencv-python
+matplotlib
+scikit-learn
+SimpleITK
+nibabel
+pyradiomics
+pymysql
+flask
+flask-cors
+joblib
+gunicorn

@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>肺结节 3D 查看器</title>
+  <style>
+    :root {
+      --bg: #f7faf7;
+      --panel: rgba(255,255,255,0.86);
+      --text: #2f3b34;
+      --muted: #6f7d75;
+      --accent: #8fb99a;
+      --accent-2: #6fa57d;
+      --danger: #ef6461;
+      --border: rgba(143,185,154,0.22);
+      --shadow: 0 18px 40px rgba(50, 70, 56, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at top left, rgba(143,185,154,0.18), transparent 30%), radial-gradient(circle at top right, rgba(111,165,125,0.14), transparent 24%), var(--bg);
+      min-height: 100vh;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px; padding: 18px; min-height: 100vh;
+    }
+    .panel {
+      background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 20px;
+      box-shadow: var(--shadow); padding: 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .title { font-size: 22px; font-weight: 800; }
+    .subtitle { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(143,185,154,0.14); color: var(--accent-2);
+      padding: 8px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    }
+    .badge.correction { background: rgba(239,100,97,0.14); color: var(--danger); }
+    .section { display: flex; flex-direction: column; gap: 6px; }
+    .section h3 { font-size: 14px; margin: 0; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row label { font-size: 13px; color: var(--muted); min-width: 50px; }
+    .row input[type="range"] { flex: 1.2; accent-color: var(--accent-2); }
+    .row input[type="text"], .row select, .row textarea {
+      flex: 1; border-radius: 10px; border: 1px solid var(--border);
+      background: #fff; color: var(--text); padding: 8px 10px; font-size: 13px;
+    }
+    .row textarea { resize: vertical; min-height: 50px; }
+    .row button {
+      width: 100%; border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+      color: #fff; padding: 10px 12px; font-size: 13px; font-weight: 700;
+      cursor: pointer; border: none;
+    }
+    .row button.danger-btn {
+      background: linear-gradient(135deg, #ef6461, #d44);
+    }
+    .row button.secondary-btn {
+      background: rgba(143,185,154,0.15); color: var(--accent-2);
+      border: 1px solid var(--border);
+    }
+    .btn-row { display: flex; gap: 8px; }
+    .btn-row button { flex: 1; }
+    .stats {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+    }
+    .stat {
+      background: rgba(255,255,255,0.9); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px;
+    }
+    .stat .k { font-size: 12px; color: var(--muted); }
+    .stat .v { font-size: 16px; font-weight: 800; margin-top: 4px; }
+    .viewer {
+      background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 20px;
+      box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden;
+    }
+    .viewer-head {
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: rgba(255,255,255,0.72);
+    }
+    .viewer-head .meta { display: flex; flex-direction: column; gap: 3px; }
+    .viewer-head .meta strong { font-size: 15px; }
+    .viewer-head .meta span { font-size: 12px; color: var(--muted); }
+    .viewer-canvas-wrap {
+      flex: 1; display: grid; place-items: center; padding: 4px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0.08));
+      position: relative; overflow: auto;
+    }
+    .viewer-canvas-wrap img {
+      width: 768px; height: 768px; object-fit: contain;
+      border-radius: 18px; box-shadow: 0 10px 36px rgba(0,0,0,0.18); background: #000;
+    }
+    .viewer-canvas-inner { position: relative; display: inline-block; line-height: 0; }
+    .viewer-canvas-inner canvas, .viewer-canvas-inner img {
+      display: block; max-width: 768px; max-height: 768px;
+      border-radius: 18px; box-shadow: 0 10px 36px rgba(0,0,0,0.18);
+    }
+    .viewer-canvas-inner .bg-layer { position: relative; z-index: 1; background: #000; }
+    .viewer-canvas-inner .fg-layer { position: absolute; top: 0; left: 0; z-index: 2; cursor: crosshair; }
+    .slice-chip {
+      position: absolute; top: 28px; right: 28px;
+      background: rgba(47,59,52,0.78); color: #fff;
+      padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
+    }
+    .slice-chip.has-nodule { background: rgba(239,100,97,0.85); }
+    .loading-mask {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: rgba(255,255,255,0.78); backdrop-filter: blur(6px);
+      font-size: 14px; color: var(--muted);
+    }
+    .hidden { display: none !important; }
+    .tips {
+      padding: 12px; border-radius: 14px;
+      background: rgba(143,185,154,0.1); font-size: 12px; line-height: 1.7;
+    }
+    .nav-hint { font-size: 11px; color: var(--muted); text-align: center; }
+    .correction-tools { background: rgba(239,100,97,0.06); border-radius: 14px; padding: 12px; border: 1px solid rgba(239,100,97,0.15); }
+    .correction-tools .section h3 { color: var(--danger); }
+    .toast {
+      position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+      background: #2f3b34; color: #fff; padding: 12px 28px; border-radius: 12px;
+      font-size: 14px; font-weight: 700; z-index: 9999; box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+      opacity: 0; transition: opacity 0.3s;
+    }
+    .toast.show { opacity: 1; }
+    .toast.error { background: var(--danger); }
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: 1fr; }
+      .viewer { min-height: 70vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toast" id="toast"></div>
+  <div class="shell">
+    <aside class="panel">
+      <div class="badge" id="modeBadge">3D CT 序列浏览</div>
+      <h1 class="title" id="pageTitle">肺结节 3D 查看器</h1>
+      <p class="subtitle" id="pageSubtitle">后端实时渲染切片图像，自动叠加结节掩膜。使用滑条或键盘 ← → 浏览切片。</p>
+
+      <div class="section">
+        <h3>数据源</h3>
+        <div class="row">
+          <label>Series ID</label>
+          <input id="seriesIdInput" type="text" placeholder="从结果页传入" />
+        </div>
+        <div class="row">
+          <button id="loadBtn">加载体数据</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>切片浏览</h3>
+        <div class="row">
+          <label>切片</label>
+          <input id="sliceSlider" type="range" min="0" max="0" value="0" />
+        </div>
+        <div class="row">
+          <label>窗位</label>
+          <input id="windowCenter" type="range" min="-1200" max="400" value="-600" />
+        </div>
+        <div class="row">
+          <label>窗宽</label>
+          <input id="windowWidth" type="range" min="300" max="3000" value="1500" />
+        </div>
+        <p class="nav-hint">键盘 ← → 快速切换切片</p>
+      </div>
+
+      <div id="correctionToolsSection" class="correction-tools hidden">
+        <div class="section">
+          <h3>掩膜修正</h3>
+          <div class="row">
+            <label>工具</label>
+            <div class="btn-row">
+              <button id="brushToolBtn" class="primary-btn" style="background:var(--accent-2);">画笔</button>
+              <button id="eraserToolBtn" class="secondary-btn">橡皮擦</button>
+            </div>
+          </div>
+          <div class="row">
+            <label>笔刷</label>
+            <input id="brushSizeSlider" type="range" min="2" max="60" value="12" />
+            <span id="brushSizeText" style="min-width:28px;text-align:right">12px</span>
+          </div>
+          <div class="row">
+            <label>类型</label>
+            <select id="correctionTypeSelect">
+              <option value="refine">修正</option>
+              <option value="add">新增</option>
+              <option value="remove">移除</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>备注</label>
+            <textarea id="correctionNoteInput" placeholder="修正备注..."></textarea>
+          </div>
+          <div class="btn-row">
+            <button id="undoBtn" class="secondary-btn">撤销</button>
+            <button id="resetBtn" class="secondary-btn">重置</button>
+          </div>
+          <div class="btn-row">
+            <button id="saveBtn" class="danger-btn">保存修正</button>
+            <button id="saveAllBtn" class="danger-btn" style="background:linear-gradient(135deg,#c0392b,#e74c3c);">保存并返回</button>
+          </div>
+          <p id="saveStatus" style="font-size:11px;color:var(--muted);text-align:center;margin-top:4px;"></p>
+        </div>
+      </div>
+
+      <div id="viewTips" class="tips">
+        <strong>使用提示</strong><br/>
+        1. 切片图像由后端实时渲染。<br/>
+        2. 有结节的切片会自动叠加红色掩膜标记。<br/>
+        3. 使用键盘 ← → 可快速浏览相邻切片。
+      </div>
+
+      <div class="section">
+        <h3>体数据统计</h3>
+        <div class="stats">
+          <div class="stat"><div class="k">体积尺寸</div><div class="v" id="shapeText">-</div></div>
+          <div class="stat"><div class="k">当前切片</div><div class="v" id="sliceText">-</div></div>
+          <div class="stat"><div class="k">结节切片数</div><div class="v" id="noduleCountText">-</div></div>
+          <div class="stat"><div class="k">窗宽窗位</div><div class="v" id="wlText">-</div></div>
+          <div class="stat"><div class="k">已修正</div><div class="v" id="correctedCountText" style="color:var(--danger);">0</div></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="viewer">
+      <div class="viewer-head">
+        <div class="meta">
+          <strong>CT 体数据可视化</strong>
+          <span id="statusText">等待加载数据</span>
+        </div>
+        <div class="meta" style="text-align:right">
+          <strong id="seriesText">未加载</strong>
+          <span id="metaText">-</span>
+        </div>
+      </div>
+      <div class="viewer-canvas-wrap">
+        <div id="canvasContainer" class="viewer-canvas-inner" style="display:none;">
+          <canvas id="bgCanvas" class="bg-layer" width="512" height="512"></canvas>
+          <canvas id="fgCanvas" class="fg-layer" width="512" height="512"></canvas>
+        </div>
+        <img id="sliceImage" src="" alt="CT Slice" style="display:none" />
+        <div class="slice-chip hidden" id="sliceChip">Slice 0</div>
+        <div class="loading-mask" id="loadingLayer">请先点击"加载体数据"</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function() {
+      var qs = new URLSearchParams(location.search);
+      var correctionMode = qs.get('mode') === 'correction';
+      var correctionHistoryId = qs.get('history_id') || '';
+      var sliceIdx = parseInt(qs.get('slice_idx') || '0', 10);
+
+      var seriesIdInput = document.getElementById('seriesIdInput');
+      var loadBtn = document.getElementById('loadBtn');
+      var sliceSlider = document.getElementById('sliceSlider');
+      var windowCenter = document.getElementById('windowCenter');
+      var windowWidth = document.getElementById('windowWidth');
+      var sliceImage = document.getElementById('sliceImage');
+      var sliceChip = document.getElementById('sliceChip');
+      var loadingLayer = document.getElementById('loadingLayer');
+      var shapeText = document.getElementById('shapeText');
+      var sliceText = document.getElementById('sliceText');
+      var noduleCountText = document.getElementById('noduleCountText');
+      var wlText = document.getElementById('wlText');
+      var statusText = document.getElementById('statusText');
+      var seriesText = document.getElementById('seriesText');
+      var metaText = document.getElementById('metaText');
+      var viewerWrap = document.querySelector('.viewer-canvas-wrap');
+      var correctedCountText = document.getElementById('correctedCountText');
+
+      var bgCanvas = document.getElementById('bgCanvas');
+      var fgCanvas = document.getElementById('fgCanvas');
+      var canvasContainer = document.getElementById('canvasContainer');
+
+      var brushToolBtn = document.getElementById('brushToolBtn');
+      var eraserToolBtn = document.getElementById('eraserToolBtn');
+      var brushSizeSlider = document.getElementById('brushSizeSlider');
+      var brushSizeText = document.getElementById('brushSizeText');
+      var correctionTypeSelect = document.getElementById('correctionTypeSelect');
+      var correctionNoteInput = document.getElementById('correctionNoteInput');
+      var undoBtn = document.getElementById('undoBtn');
+      var resetBtn = document.getElementById('resetBtn');
+      var saveBtn = document.getElementById('saveBtn');
+      var saveAllBtn = document.getElementById('saveAllBtn');
+      var saveStatus = document.getElementById('saveStatus');
+      var correctionToolsSection = document.getElementById('correctionToolsSection');
+      var viewTips = document.getElementById('viewTips');
+      var pageTitle = document.getElementById('pageTitle');
+      var pageSubtitle = document.getElementById('pageSubtitle');
+      var modeBadge = document.getElementById('modeBadge');
+      var toast = document.getElementById('toast');
+
+      if (correctionMode) {
+        modeBadge.textContent = '掩膜修正模式';
+        modeBadge.classList.add('correction');
+        pageTitle.textContent = '掩膜修正 - 3D CT 序列';
+        pageSubtitle.textContent = '在切片上绘制结节掩膜进行修正。画笔添加、橡皮擦删除。修正后结果将覆盖原始数据并保存到档案。';
+        correctionToolsSection.classList.remove('hidden');
+        viewTips.innerHTML = '<strong>修正提示</strong><br/>1. 选择要修正的结节（或新建）。<br/>2. 用画笔绘制/橡皮擦删除掩膜区域。<br/>3. 点击"保存修正"保存当前切片。<br/>4. 切换切片可修正多个位置。<br/>5. 修正后的3D序列将在档案中自动更新。';
+        correctedCountText.parentElement.parentElement.style.display = '';
+      }
+
+      var totalSlices = 0;
+      var noduleSliceIndices = [];
+      var seriesId = '';
+      var currentIdx = 0;
+      var imageCache = new Map();
+      var wheelAccum = 0;
+      var wheelTimer = null;
+      var correctedSlices = new Set();
+      var drawTool = 'brush';
+      var brushSize = 12;
+      var isDrawing = false;
+      var maskStrokeHistory = [];
+      var originalMaskData = null;
+      var ctBaseImageData = null;
+      var ctNaturalWidth = 512;
+      var ctNaturalHeight = 512;
+
+      function showToast(msg, isError) {
+        toast.textContent = msg;
+        toast.className = 'toast show' + (isError ? ' error' : '');
+        setTimeout(function() { toast.className = 'toast'; }, 2500);
+      }
+
+      seriesIdInput.value = qs.get('series_id') || '';
+
+      var getSliceUrl = function(idx, withOverlay) {
+        var c = windowCenter.value;
+        var w = windowWidth.value;
+        var overlay = withOverlay === false ? '&overlay=none' : '';
+        var historyPart = correctionHistoryId ? '&history_id=' + encodeURIComponent(correctionHistoryId) : '';
+        return '/get_series_slice_image/' + seriesId + '/' + idx + '?center=' + c + '&width=' + w + overlay + historyPart;
+      };
+
+      var preloadSlice = function(idx) {
+        if (idx < 0 || idx >= totalSlices) return;
+        if (imageCache.has(idx)) return;
+        var img = new Image();
+        img.src = getSliceUrl(idx);
+        imageCache.set(idx, img);
+      };
+
+      var preloadAround = function(idx, range) {
+        range = range || 5;
+        for (var i = idx - range; i <= idx + range; i++) {
+          if (i !== idx) preloadSlice(i);
+        }
+      };
+
+      var updateChip = function(idx) {
+        sliceChip.textContent = 'Slice ' + idx + ' / ' + (totalSlices - 1);
+        if (noduleSliceIndices.indexOf(idx) >= 0) {
+          sliceChip.textContent += ' [结节]';
+          sliceChip.classList.add('has-nodule');
+        } else {
+          sliceChip.classList.remove('has-nodule');
+        }
+        if (correctedSlices.has(idx)) {
+          sliceChip.textContent += ' [已修正]';
+        }
+        sliceChip.classList.remove('hidden');
+        sliceText.textContent = idx + ' / ' + (totalSlices - 1);
+        wlText.textContent = windowCenter.value + ' / ' + windowWidth.value;
+      };
+
+      var loadSliceImage = function(idx, callback) {
+        var img = new Image();
+        img.onload = function() {
+          ctNaturalWidth = img.naturalWidth;
+          ctNaturalHeight = img.naturalHeight;
+          callback(img);
+        };
+        img.onerror = function() {
+          ctNaturalWidth = 512;
+          ctNaturalHeight = 512;
+          callback(null);
+        };
+        img.src = getSliceUrl(idx, false);
+      };
+
+      var setupCanvases = function(w, h) {
+        var maxW = 1152;
+        var maxH = 1152;
+        var displayW = w;
+        var displayH = h;
+        if (displayW > maxW) {
+          displayH = Math.round(displayH * (maxW / displayW));
+          displayW = maxW;
+        }
+        if (displayH > maxH) {
+          displayW = Math.round(displayW * (maxH / displayH));
+          displayH = maxH;
+        }
+        bgCanvas.width = w;
+        bgCanvas.height = h;
+        bgCanvas.style.width = displayW + 'px';
+        bgCanvas.style.height = displayH + 'px';
+        fgCanvas.width = w;
+        fgCanvas.height = h;
+        fgCanvas.style.width = displayW + 'px';
+        fgCanvas.style.height = displayH + 'px';
+      };
+
+      function renderMaskOnCanvas() {
+        if (!correctionMode || currentIdx < 0 || currentIdx >= totalSlices) return;
+        var fgCtx = fgCanvas.getContext('2d');
+        fgCtx.clearRect(0, 0, fgCanvas.width, fgCanvas.height);
+
+        var ctImg = new Image();
+        ctImg.crossOrigin = 'anonymous';
+
+        var overlayImg = new Image();
+        overlayImg.crossOrigin = 'anonymous';
+
+        var ctReady = false;
+        var overlayReady = false;
+        var ctNaturalW = 0;
+        var ctNaturalH = 0;
+
+        var tryFinalize = function() {
+          if (!ctReady || !overlayReady) return;
+          var w = ctNaturalW || 512;
+          var h = ctNaturalH || 512;
+          setupCanvases(w, h);
+
+          var bgCtx = bgCanvas.getContext('2d');
+          bgCtx.drawImage(ctImg, 0, 0);
+          ctBaseImageData = bgCtx.getImageData(0, 0, w, h);
+
+          var fgCtx2 = fgCanvas.getContext('2d');
+          var tempCanvas = document.createElement('canvas');
+          tempCanvas.width = w;
+          tempCanvas.height = h;
+          var tempCtx = tempCanvas.getContext('2d');
+          tempCtx.drawImage(overlayImg, 0, 0, w, h);
+          var imgData = tempCtx.getImageData(0, 0, w, h);
+          var pixels = imgData.data;
+          var maskData = fgCtx2.createImageData(w, h);
+          for (var i = 0; i < pixels.length; i += 4) {
+            var r = pixels[i];
+            var g = pixels[i + 1];
+            var b = pixels[i + 2];
+            var gray = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+            if (r > 100 && r > g * 1.25 && r > b * 1.25) {
+              maskData.data[i] = 239;
+              maskData.data[i + 1] = 100;
+              maskData.data[i + 2] = 97;
+              maskData.data[i + 3] = Math.min(255, Math.round((r - gray) * 1.5));
+            } else {
+              maskData.data[i + 3] = 0;
+            }
+          }
+          fgCtx2.putImageData(maskData, 0, 0);
+          originalMaskData = fgCtx2.getImageData(0, 0, fgCanvas.width, fgCanvas.height);
+          maskStrokeHistory = [];
+          saveStatus.textContent = '';
+        };
+
+        ctImg.onload = function() {
+          ctReady = true;
+          ctNaturalW = ctImg.naturalWidth;
+          ctNaturalH = ctImg.naturalHeight;
+          tryFinalize();
+        };
+
+        ctImg.onerror = function() {
+          ctReady = true;
+          ctNaturalW = 512;
+          ctNaturalH = 512;
+          tryFinalize();
+        };
+
+        overlayImg.onload = function() {
+          overlayReady = true;
+          tryFinalize();
+        };
+        overlayImg.onerror = function() {
+          overlayReady = true;
+          tryFinalize();
+        };
+
+        ctImg.src = getSliceUrl(currentIdx, false);
+        overlayImg.src = getSliceUrl(currentIdx, true);
+      }
+
+      var renderSliceCanvas = function(idx) {
+        if (!correctionMode) return;
+        currentIdx = idx;
+        sliceSlider.value = String(idx);
+        updateChip(idx);
+        renderMaskOnCanvas();
+      };
+
+      var showSlice = function(idx) {
+        if (!seriesId || totalSlices === 0) return;
+        currentIdx = idx;
+        sliceSlider.value = String(idx);
+
+        if (correctionMode) {
+          renderSliceCanvas(idx);
+          return;
+        }
+
+        var cached = imageCache.get(idx);
+        if (cached && cached.complete && cached.naturalWidth > 0) {
+          sliceImage.src = cached.src;
+          sliceImage.style.display = '';
+          updateChip(idx);
+        } else {
+          var img = new Image();
+          img.onload = function() {
+            if (currentIdx !== idx) return;
+            sliceImage.src = img.src;
+            sliceImage.style.display = '';
+            updateChip(idx);
+            imageCache.set(idx, img);
+          };
+          img.onerror = function() {
+            if (currentIdx !== idx) return;
+            sliceImage.style.display = '';
+            sliceImage.src = '';
+            sliceChip.textContent = 'Slice ' + idx + ' / ' + (totalSlices - 1) + ' [加载失败]';
+            sliceChip.classList.remove('has-nodule');
+            sliceChip.classList.remove('hidden');
+            sliceText.textContent = idx + ' / ' + (totalSlices - 1);
+          };
+          img.src = getSliceUrl(idx, true);
+        }
+        preloadAround(idx);
+      };
+
+      sliceSlider.addEventListener('input', function() {
+        var idx = Number(sliceSlider.value);
+        sliceText.textContent = idx + ' / ' + (totalSlices - 1);
+        showSlice(idx);
+      });
+
+      windowCenter.addEventListener('input', function() {
+        imageCache.clear();
+        if (correctionMode) { renderSliceCanvas(currentIdx); }
+        else { showSlice(currentIdx); }
+      });
+      windowWidth.addEventListener('input', function() {
+        imageCache.clear();
+        if (correctionMode) { renderSliceCanvas(currentIdx); }
+        else { showSlice(currentIdx); }
+      });
+
+      document.addEventListener('keydown', function(e) {
+        if (!seriesId || totalSlices === 0) return;
+        if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT')) return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          showSlice(Math.max(0, currentIdx - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          showSlice(Math.min(totalSlices - 1, currentIdx + 1));
+        }
+      });
+
+      viewerWrap.addEventListener('wheel', function(e) {
+        if (!seriesId || totalSlices === 0) return;
+        e.preventDefault();
+        wheelAccum += e.deltaY > 0 ? 1 : -1;
+        if (wheelTimer) clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(function() {
+          var delta = Math.round(wheelAccum);
+          wheelAccum = 0;
+          if (delta === 0) return;
+          var newIdx = Math.max(0, Math.min(totalSlices - 1, currentIdx + delta));
+          showSlice(newIdx);
+        }, 30);
+      }, { passive: false });
+
+      brushToolBtn.addEventListener('click', function() {
+        drawTool = 'brush';
+        brushToolBtn.className = '';
+        brushToolBtn.style.background = 'var(--accent-2)';
+        brushToolBtn.style.color = '#fff';
+        eraserToolBtn.className = 'secondary-btn';
+        eraserToolBtn.style.background = '';
+        eraserToolBtn.style.color = '';
+      });
+
+      eraserToolBtn.addEventListener('click', function() {
+        drawTool = 'eraser';
+        eraserToolBtn.style.background = 'var(--accent-2)';
+        eraserToolBtn.style.color = '#fff';
+        eraserToolBtn.className = '';
+        brushToolBtn.className = 'secondary-btn';
+        brushToolBtn.style.background = '';
+        brushToolBtn.style.color = '';
+      });
+
+      brushSizeSlider.addEventListener('input', function() {
+        brushSize = Number(brushSizeSlider.value);
+        brushSizeText.textContent = brushSize + 'px';
+      });
+
+      undoBtn.addEventListener('click', function() {
+        if (maskStrokeHistory.length === 0) return;
+        var fgCtx = fgCanvas.getContext('2d');
+        var prevData = maskStrokeHistory.pop();
+        fgCtx.putImageData(prevData, 0, 0);
+        saveStatus.textContent = '已撤销 (' + maskStrokeHistory.length + ' 步可撤销)';
+      });
+
+      resetBtn.addEventListener('click', function() {
+        if (!originalMaskData) return;
+        var fgCtx = fgCanvas.getContext('2d');
+        fgCtx.putImageData(originalMaskData, 0, 0);
+        maskStrokeHistory = [];
+        saveStatus.textContent = '已重置为原始掩膜';
+        showToast('已重置为原始掩膜', false);
+      });
+
+      var saveMaskSnapshot = function() {
+        var fgCtx = fgCanvas.getContext('2d');
+        maskStrokeHistory.push(fgCtx.getImageData(0, 0, fgCanvas.width, fgCanvas.height));
+        if (maskStrokeHistory.length > 30) {
+          maskStrokeHistory.shift();
+        }
+      };
+
+      var getCanvasCoords = function(e, canvas) {
+        var rect = canvas.getBoundingClientRect();
+        return {
+          x: (e.clientX - rect.left) * (canvas.width / rect.width),
+          y: (e.clientY - rect.top) * (canvas.height / rect.height)
+        };
+      };
+
+      fgCanvas.addEventListener('mousedown', function(e) {
+        if (!correctionMode) return;
+        saveMaskSnapshot();
+        isDrawing = true;
+        var ctx = fgCanvas.getContext('2d');
+        var coords = getCanvasCoords(e, fgCanvas);
+        ctx.beginPath();
+        ctx.moveTo(coords.x, coords.y);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = brushSize;
+        if (drawTool === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(255,255,255,1)';
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = 'rgba(239, 100, 97, 0.75)';
+        }
+      });
+
+      fgCanvas.addEventListener('mousemove', function(e) {
+        if (!isDrawing) return;
+        var ctx = fgCanvas.getContext('2d');
+        var coords = getCanvasCoords(e, fgCanvas);
+        ctx.lineTo(coords.x, coords.y);
+        ctx.stroke();
+      });
+
+      fgCanvas.addEventListener('mouseup', function() {
+        if (!isDrawing) return;
+        isDrawing = false;
+        var ctx = fgCanvas.getContext('2d');
+        ctx.beginPath();
+        ctx.globalCompositeOperation = 'source-over';
+        saveStatus.textContent = '已绘制，点击保存提交';
+      });
+
+      fgCanvas.addEventListener('mouseleave', function() {
+        if (!isDrawing) return;
+        isDrawing = false;
+        var ctx = fgCanvas.getContext('2d');
+        ctx.beginPath();
+        ctx.globalCompositeOperation = 'source-over';
+      });
+
+      var submitCorrectionForSlice = function(closeAfterSave) {
+        if (!correctionMode) return;
+        if (!correctionHistoryId) {
+          showToast('缺少history_id参数，无法保存', true);
+          return;
+        }
+        if (!seriesId) {
+          showToast('缺少series_id，请先加载数据', true);
+          return;
+        }
+
+        var mergeCanvas = document.createElement('canvas');
+        mergeCanvas.width = bgCanvas.width;
+        mergeCanvas.height = bgCanvas.height;
+        var mergeCtx = mergeCanvas.getContext('2d');
+        if (!mergeCtx) {
+          showToast('无法创建画布上下文', true);
+          return;
+        }
+
+        var bgCtx = bgCanvas.getContext('2d');
+        mergeCtx.drawImage(bgCanvas, 0, 0);
+        mergeCtx.drawImage(fgCanvas, 0, 0);
+
+        var dataUrl = mergeCanvas.toDataURL('image/png');
+        var maskData = dataUrl.split(',')[1] || dataUrl;
+
+        if (!maskData || maskData.length < 10) {
+          showToast('掩膜数据无效', true);
+          return;
+        }
+
+        saveBtn.disabled = true;
+        saveAllBtn.disabled = true;
+        saveStatus.textContent = '正在保存...';
+
+        var payload = {
+          history_id: correctionHistoryId,
+          series_id: seriesId,
+          mask_data: maskData,
+          mask_shape: [mergeCanvas.height, mergeCanvas.width],
+          slice_idx: currentIdx,
+          nodule_id: null,
+          correction_type: correctionTypeSelect.value,
+          note: correctionNoteInput.value
+        };
+
+        fetch('/save_mask_correction', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          saveBtn.disabled = false;
+          saveAllBtn.disabled = false;
+          if (data.success) {
+            correctedSlices.add(currentIdx);
+            correctedCountText.textContent = String(correctedSlices.size);
+            saveStatus.textContent = '已保存切片 ' + currentIdx;
+            showToast('切片 ' + currentIdx + ' 掩膜修正已保存', false);
+
+            if (closeAfterSave) {
+              if (window.opener && !window.opener.closed) {
+                window.opener.postMessage({ type: 'mask_correction_saved', history_id: correctionHistoryId, series_id: seriesId }, '*');
+              }
+              setTimeout(function() { window.close(); }, 500);
+            }
+          } else {
+            saveStatus.textContent = '保存失败';
+            showToast(data.error || '保存失败', true);
+          }
+        })
+        .catch(function(err) {
+          saveBtn.disabled = false;
+          saveAllBtn.disabled = false;
+          saveStatus.textContent = '保存失败';
+          showToast('网络错误: ' + err.message, true);
+        });
+      };
+
+      saveBtn.addEventListener('click', function() {
+        submitCorrectionForSlice(false);
+      });
+
+      saveAllBtn.addEventListener('click', function() {
+        submitCorrectionForSlice(true);
+      });
+
+      loadBtn.addEventListener('click', function() {
+        var sid = seriesIdInput.value.trim();
+        if (!sid) return alert('请输入 series_id');
+
+        seriesId = sid;
+        imageCache.clear();
+        loadingLayer.classList.remove('hidden');
+        loadingLayer.textContent = '正在加载数据...';
+        statusText.textContent = '加载中';
+        sliceImage.style.display = 'none';
+
+        fetch('/get_series_preview/' + sid)
+          .then(function(r) { if (!r.ok) throw new Error('预览数据不存在'); return r.json(); })
+          .then(function(preview) {
+            var meta = preview.metadata || {};
+            var shape = meta.shape;
+            if (!shape && meta.rows && meta.cols && meta.num_slices) {
+              shape = [meta.num_slices, meta.rows, meta.cols];
+            }
+            totalSlices = shape ? shape[0] : 0;
+            if (totalSlices === 0) throw new Error('无法确定切片数量');
+
+            var noduleOverlays = preview.nodule_overlays || {};
+            noduleSliceIndices = Object.keys(noduleOverlays).map(Number);
+
+            seriesText.textContent = sid;
+            shapeText.textContent = shape ? shape.join(' \u00d7 ') : '-';
+            metaText.textContent = preview.lung_report ? preview.lung_report.lung_rads_text : '-';
+            noduleCountText.textContent = String(noduleSliceIndices.length);
+
+            sliceSlider.max = String(totalSlices - 1);
+            var startIdx = Math.floor(totalSlices / 2);
+            sliceSlider.value = String(startIdx);
+            sliceText.textContent = startIdx + ' / ' + (totalSlices - 1);
+            wlText.textContent = windowCenter.value + ' / ' + windowWidth.value;
+
+            if (correctionMode) {
+              sliceImage.style.display = 'none';
+              canvasContainer.style.display = '';
+              setupCanvases(512, 512);
+              renderSliceCanvas(startIdx);
+              statusText.textContent = '修正模式已就绪';
+              loadingLayer.classList.add('hidden');
+            } else {
+              sliceImage.style.display = '';
+              canvasContainer.style.display = 'none';
+              statusText.textContent = '数据加载完成';
+              loadingLayer.classList.add('hidden');
+              showSlice(startIdx);
+            }
+          })
+          .catch(function(e) {
+            loadingLayer.classList.remove('hidden');
+            loadingLayer.textContent = '加载失败：' + e.message;
+            statusText.textContent = '加载失败';
+            console.error(e);
+          });
+      });
+
+      if (seriesIdInput.value) {
+        loadBtn.click();
+      }
+    })();
+  </script>
+</body>
+</html>

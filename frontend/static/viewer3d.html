@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>肺结节 3D 查看器</title>
+  <style>
+    :root {
+      --bg: #f7faf7;
+      --panel: rgba(255,255,255,0.86);
+      --text: #2f3b34;
+      --muted: #6f7d75;
+      --accent: #8fb99a;
+      --accent-2: #6fa57d;
+      --danger: #ef6461;
+      --border: rgba(143,185,154,0.22);
+      --shadow: 0 18px 40px rgba(50, 70, 56, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(143,185,154,0.18), transparent 30%),
+        radial-gradient(circle at top right, rgba(111,165,125,0.14), transparent 24%),
+        var(--bg);
+      min-height: 100vh;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px;
+      padding: 18px;
+      min-height: 100vh;
+    }
+    .panel {
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: var(--shadow);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .title {
+      font-size: 22px; font-weight: 800;
+    }
+    .subtitle {
+      color: var(--muted); font-size: 13px; line-height: 1.6;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(143,185,154,0.14); color: var(--accent-2);
+      padding: 8px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    }
+    .section { display: flex; flex-direction: column; gap: 8px; }
+    .section h3 { font-size: 14px; margin: 0; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row label { flex: 1; font-size: 13px; color: var(--muted); min-width: 50px; }
+    .row input[type="range"] { flex: 1.2; accent-color: var(--accent-2); }
+    .row input[type="text"] {
+      flex: 1; border-radius: 10px; border: 1px solid var(--border);
+      background: #fff; color: var(--text); padding: 8px 10px; font-size: 13px;
+    }
+    .row button {
+      width: 100%; border-radius: 12px; border: 1px solid var(--border);
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+      color: #fff; padding: 10px 12px; font-size: 13px; font-weight: 700;
+      cursor: pointer; border: none;
+    }
+    .stats {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+    }
+    .stat {
+      background: rgba(255,255,255,0.9); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px;
+    }
+    .stat .k { font-size: 12px; color: var(--muted); }
+    .stat .v { font-size: 16px; font-weight: 800; margin-top: 4px; }
+    .nodule-badge {
+      display: inline-block;
+      background: var(--danger);
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-left: 6px;
+    }
+    .viewer {
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .viewer-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(255,255,255,0.72);
+    }
+    .viewer-head .meta { display: flex; flex-direction: column; gap: 3px; }
+    .viewer-head .meta strong { font-size: 15px; }
+    .viewer-head .meta span { font-size: 12px; color: var(--muted); }
+    .viewer-canvas-wrap {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      padding: 4px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0.08));
+      position: relative;
+      overflow: auto;
+    }
+    .viewer-canvas-wrap img {
+      width: 768px;
+      height: 768px;
+      object-fit: contain;
+      border-radius: 18px;
+      box-shadow: 0 10px 36px rgba(0,0,0,0.18);
+      background: #000;
+    }
+    .slice-chip {
+      position: absolute;
+      top: 28px;
+      right: 28px;
+      background: rgba(47,59,52,0.78);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .slice-chip.has-nodule {
+      background: rgba(239,100,97,0.85);
+    }
+    .loading-mask {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(255,255,255,0.78);
+      backdrop-filter: blur(6px);
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .hidden { display: none !important; }
+    .tips {
+      padding: 12px; border-radius: 14px;
+      background: rgba(143,185,154,0.1); font-size: 12px; line-height: 1.7;
+    }
+    .nav-hint {
+      font-size: 11px; color: var(--muted); text-align: center;
+    }
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: 1fr; }
+      .viewer { min-height: 70vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="panel">
+      <div class="badge">3D CT 序列浏览</div>
+      <h1 class="title">肺结节 3D 查看器</h1>
+      <p class="subtitle">后端实时渲染切片图像，自动叠加结节掩膜。使用滑条或键盘 ← → 浏览切片。</p>
+
+      <div class="section">
+        <h3>数据源</h3>
+        <div class="row">
+          <label>Series ID</label>
+          <input id="seriesIdInput" type="text" placeholder="从结果页传入" />
+        </div>
+        <div class="row">
+          <button id="loadBtn">加载体数据</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>切片浏览</h3>
+        <div class="row">
+          <label>切片</label>
+          <input id="sliceSlider" type="range" min="0" max="0" value="0" />
+        </div>
+        <div class="row">
+          <label>窗位</label>
+          <input id="windowCenter" type="range" min="-1200" max="400" value="-600" />
+        </div>
+        <div class="row">
+          <label>窗宽</label>
+          <input id="windowWidth" type="range" min="300" max="3000" value="1500" />
+        </div>
+        <p class="nav-hint">键盘 ← → 快速切换切片</p>
+      </div>
+
+      <div class="section">
+        <h3>体数据统计</h3>
+        <div class="stats">
+          <div class="stat"><div class="k">体积尺寸</div><div class="v" id="shapeText">-</div></div>
+          <div class="stat"><div class="k">当前切片</div><div class="v" id="sliceText">-</div></div>
+          <div class="stat"><div class="k">结节切片数</div><div class="v" id="noduleCountText">-</div></div>
+          <div class="stat"><div class="k">窗宽窗位</div><div class="v" id="wlText">-</div></div>
+        </div>
+      </div>
+
+      <div class="tips">
+        <strong>使用提示</strong><br/>
+        1. 切片图像由后端实时渲染，包含窗宽窗位调整和结节掩膜叠加。<br/>
+        2. 有结节的切片会自动叠加红色掩膜标记。<br/>
+        3. 使用键盘 ← → 可快速浏览相邻切片。
+      </div>
+    </aside>
+
+    <main class="viewer">
+      <div class="viewer-head">
+        <div class="meta">
+          <strong>CT 体数据可视化</strong>
+          <span id="statusText">等待加载数据</span>
+        </div>
+        <div class="meta" style="text-align:right">
+          <strong id="seriesText">未加载</strong>
+          <span id="metaText">-</span>
+        </div>
+      </div>
+      <div class="viewer-canvas-wrap">
+        <img id="sliceImage" src="" alt="CT Slice" style="display:none" />
+        <div class="slice-chip hidden" id="sliceChip">Slice 0</div>
+        <div class="loading-mask" id="loadingLayer">请先点击"加载体数据"</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function() {
+      const qs = new URLSearchParams(location.search)
+      const seriesIdInput = document.getElementById('seriesIdInput')
+      const loadBtn = document.getElementById('loadBtn')
+      const sliceSlider = document.getElementById('sliceSlider')
+      const windowCenter = document.getElementById('windowCenter')
+      const windowWidth = document.getElementById('windowWidth')
+      const sliceImage = document.getElementById('sliceImage')
+      const sliceChip = document.getElementById('sliceChip')
+      const loadingLayer = document.getElementById('loadingLayer')
+      const shapeText = document.getElementById('shapeText')
+      const sliceText = document.getElementById('sliceText')
+      const noduleCountText = document.getElementById('noduleCountText')
+      const wlText = document.getElementById('wlText')
+      const statusText = document.getElementById('statusText')
+      const seriesText = document.getElementById('seriesText')
+      const metaText = document.getElementById('metaText')
+
+      let totalSlices = 0
+      let noduleSliceIndices = []
+      let seriesId = ''
+      let imageLoadTimer = null
+
+      seriesIdInput.value = qs.get('series_id') || ''
+
+      const buildUrl = () => {
+        const idx = sliceSlider.value
+        const c = windowCenter.value
+        const w = windowWidth.value
+        return `/get_series_slice_image/${seriesId}/${idx}?center=${c}&width=${w}`
+      }
+
+      const updateSliceImage = () => {
+        if (!seriesId || totalSlices === 0) return
+        const url = buildUrl()
+        const idx = Number(sliceSlider.value)
+
+        sliceImage.style.display = 'none'
+        sliceImage.src = ''
+        sliceChip.classList.add('hidden')
+
+        const img = new Image()
+        img.onload = function() {
+          sliceImage.src = url
+          sliceImage.style.display = ''
+          sliceChip.textContent = `Slice ${idx} / ${totalSlices - 1}`
+          if (noduleSliceIndices.includes(idx)) {
+            sliceChip.textContent += ' [结节]'
+            sliceChip.classList.add('has-nodule')
+          } else {
+            sliceChip.classList.remove('has-nodule')
+          }
+          sliceChip.classList.remove('hidden')
+          sliceText.textContent = `${idx} / ${totalSlices - 1}`
+          wlText.textContent = `${windowCenter.value} / ${windowWidth.value}`
+        }
+        img.onerror = function() {
+          sliceImage.style.display = ''
+          sliceImage.src = url
+          sliceChip.textContent = `Slice ${idx} / ${totalSlices - 1} [加载失败]`
+          sliceChip.classList.remove('has-nodule')
+          sliceChip.classList.remove('hidden')
+          sliceText.textContent = `${idx} / ${totalSlices - 1}`
+        }
+        img.src = url
+      }
+
+      const debouncedUpdate = () => {
+        if (imageLoadTimer) clearTimeout(imageLoadTimer)
+        imageLoadTimer = setTimeout(updateSliceImage, 80)
+      }
+
+      sliceSlider.addEventListener('input', () => {
+        sliceText.textContent = `${sliceSlider.value} / ${totalSlices - 1}`
+        debouncedUpdate()
+      })
+      windowCenter.addEventListener('input', debouncedUpdate)
+      windowWidth.addEventListener('input', debouncedUpdate)
+
+      document.addEventListener('keydown', (e) => {
+        if (!seriesId || totalSlices === 0) return
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault()
+          sliceSlider.value = String(Math.max(0, Number(sliceSlider.value) - 1))
+          sliceText.textContent = `${sliceSlider.value} / ${totalSlices - 1}`
+          debouncedUpdate()
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault()
+          sliceSlider.value = String(Math.min(totalSlices - 1, Number(sliceSlider.value) + 1))
+          sliceText.textContent = `${sliceSlider.value} / ${totalSlices - 1}`
+          debouncedUpdate()
+        }
+      })
+
+      loadBtn.addEventListener('click', async () => {
+        const sid = seriesIdInput.value.trim()
+        if (!sid) return alert('请输入 series_id')
+
+        seriesId = sid
+        loadingLayer.classList.remove('hidden')
+        loadingLayer.textContent = '正在加载数据...'
+        statusText.textContent = '加载中'
+        sliceImage.style.display = 'none'
+
+        try {
+          const previewRes = await fetch(`/get_series_preview/${sid}`)
+          if (!previewRes.ok) throw new Error('预览数据不存在')
+          const preview = await previewRes.json()
+
+          const meta = preview.metadata || {}
+          let shape = meta.shape
+          if (!shape && meta.rows && meta.cols && meta.num_slices) {
+            shape = [meta.num_slices, meta.rows, meta.cols]
+          }
+
+          totalSlices = shape ? shape[0] : 0
+          if (totalSlices === 0) throw new Error('无法确定切片数量')
+
+          const noduleOverlays = preview.nodule_overlays || {}
+          noduleSliceIndices = Object.keys(noduleOverlays).map(Number)
+
+          seriesText.textContent = sid
+          shapeText.textContent = shape ? shape.join(' × ') : '-'
+          metaText.textContent = preview.lung_report ? preview.lung_report.lung_rads_text : '-'
+          noduleCountText.textContent = String(noduleSliceIndices.length)
+
+          sliceSlider.max = String(totalSlices - 1)
+          sliceSlider.value = String(Math.floor(totalSlices / 2))
+          sliceText.textContent = `${sliceSlider.value} / ${totalSlices - 1}`
+          wlText.textContent = `${windowCenter.value} / ${windowWidth.value}`
+
+          statusText.textContent = '数据加载完成'
+          loadingLayer.classList.add('hidden')
+
+          updateSliceImage()
+        } catch (e) {
+          loadingLayer.classList.remove('hidden')
+          loadingLayer.textContent = '加载失败：' + e.message
+          statusText.textContent = '加载失败'
+          console.error(e)
+        }
+      })
+
+      if (seriesIdInput.value) {
+        loadBtn.click()
+      }
+    })()
+  </script>
+</body>
+</html>
