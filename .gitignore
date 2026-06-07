@@ -15,6 +15,9 @@ env/
 .venv/
 .env
 
+# Claude
+.claude/
+
 # IDE
 .vscode/
 .idea/
